@@ -19,9 +19,16 @@ pub struct Config {
 }
 
 impl Config {
+    // 1. Public entry point (used by main.rs)
     pub fn from_args() -> Result<Self, String> {
-        let mut args = env::args().skip(1);
+        Self::parse_from(env::args().skip(1))
+    }
 
+    // 2. Testable helper (used by both from_args and unit tests!)
+    fn parse_from<I>(mut args: I) -> Result<Self, String>
+    where
+        I: Iterator<Item = String>,
+    {
         let subcommand = args.next().ok_or("Missing command (e.g., 'stats')")?;
         let file_path = args.next().ok_or("Missing log file path (e.g., 'uart.log')")?;
 
@@ -56,5 +63,34 @@ impl Config {
         };
 
         Ok(Config { command, file_path })
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn to_args(items: &[&str]) -> impl Iterator<Item = String> {
+        items.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter()
+    }
+
+    #[test]
+    fn test_stats_with_id() {
+        let cfg = Config::parse_from(to_args(&["stats", "uart.log", "--id", "01"])).unwrap();
+        assert_eq!(cfg.file_path, "uart.log");
+        assert!(matches!(cfg.command, Command::Stats { id: Some(ref id) } if id == "01"));
+    }
+
+    #[test]
+    fn test_stats_missing_id_value() {
+        let err = Config::parse_from(to_args(&["stats", "uart.log", "--id"])).unwrap_err();
+        assert!(err.contains("--id requires a value"));
+    }
+
+    #[test]
+    fn test_unknown_subcommand() {
+        let err = Config::parse_from(to_args(&["dump", "uart.log"])).unwrap_err();
+        assert!(err.contains("Unknown subcommand"));
     }
 }

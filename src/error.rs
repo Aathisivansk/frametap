@@ -1,11 +1,13 @@
 use std::{fmt, num::ParseIntError};
 
+#[derive(Debug, PartialEq)]
 pub enum MissingField {
     Id,
     Payload,
     Checksum,
 }
 
+#[derive(Debug)]
 pub enum ErrorType {
     UnmatchColanCount { expected: usize, actual: usize },
     MissingFields(Vec<MissingField>),
@@ -17,6 +19,7 @@ pub enum ErrorType {
     SumOverflow,
 }
 
+#[derive(Debug)]
 pub struct ParserError {
     pub invalid_line: String,
     pub error_type: ErrorType,

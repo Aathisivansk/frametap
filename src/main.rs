@@ -3,7 +3,7 @@ mod error;
 mod parser;
 mod stats;
 
-use std::fs::File;
+use std::fs;
 use std::io::{BufRead, BufReader};
 use std::process;
 
@@ -16,7 +16,7 @@ use config::{Command, OutputFormat};
 use std::collections::BTreeMap;
 
 fn input_handler(config: &Config) -> Result<(), FileError> {
-    let file = File::open(&config.file_path)?;
+    let file = fs::File::open(&config.file_path)?;
     let reader = BufReader::new(file);
 
     match &config.command {
@@ -31,13 +31,12 @@ fn input_handler(config: &Config) -> Result<(), FileError> {
     for line in reader.lines() {
 
         let line = line?;
-        println!("{}", line);
+        println!("");
 
         if line.trim().is_empty() { continue; }
 
         match parser(&line, config) {
             Ok(Some(frame)) => {
-                println!("ID: {} | Payload: {} | Checksum: {}", frame.id, frame.payload, frame.checksum);
 
                 let res = stats::Status::validate_and_parse_payload(&line, frame.id, frame.payload, frame.checksum);
 
@@ -51,7 +50,12 @@ fn input_handler(config: &Config) -> Result<(), FileError> {
                             .record(data);
                     }
                     Err(e) => {
+                        let id_key = frame.id.trim().to_ascii_uppercase();
                         overall.update_error();
+                        per_id
+                            .entry(id_key)
+                            .or_insert_with(stats::Status::new)
+                            .update_error();
                         eprintln!("{e}");
                     }
                 }
@@ -72,15 +76,18 @@ fn input_handler(config: &Config) -> Result<(), FileError> {
                 status.display();
             }
         }
-        Command::Analyze { format: OutputFormat::CSV, .. } => {
-            overall.display_csv();
-            for (id, status) in &per_id {
-                println!("{id}:");
-                status.display_csv();
+        Command::Analyze { format, path } => {
+            let content = match format {
+                OutputFormat::JSON => stats::build_json_report(&overall, &per_id),
+                OutputFormat::CSV => stats::build_csv_report(&overall, &per_id),
+            };
+
+            if let Some(out_path) = path {
+                fs::write(out_path, content)?;
+                eprintln!("Report written to {out_path}");
+            } else {
+                print!("{content}");
             }
-        }
-        Command::Analyze { format: OutputFormat::JSON, .. } => {
-            overall.display_json();
         }
     }
     Ok(())

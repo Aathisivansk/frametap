@@ -1,0 +1,32 @@
+{
+  "overall": {
+    "frames_matched": 6,
+    "min": 0,
+    "max": 65535,
+    "avg": 11809.33,
+    "errors": 15
+  },
+  "by_id": {
+    "01": {
+      "frames_matched": 5,
+      "min": 0,
+      "max": 65535,
+      "avg": 14139.20,
+      "errors": 6
+    },
+    "02": {
+      "frames_matched": 0,
+      "min": null,
+      "max": null,
+      "avg": null,
+      "errors": 1
+    },
+    "03": {
+      "frames_matched": 1,
+      "min": 160,
+      "max": 160,
+      "avg": 160.00,
+      "errors": 0
+    }
+  }
+}
