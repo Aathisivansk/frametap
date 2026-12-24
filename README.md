@@ -1,92 +1,168 @@
-# `frametap` — Project Overview, Sample Input & Test Cases
+# frametap
 
-**`frametap`** is a command-line log reader for hardware and embedded engineers. When a microcontroller spits out raw hex lines over UART or a serial monitor, you feed that file into `frametap` to split each line into structured fields, verify the checksum, flag corrupted packets, filter what you care about, and print summary stats (or export JSON/CSV).
+A fast, **zero-dependency Rust CLI** for parsing, validating, and analyzing hexadecimal UART frame logs (`ID:Payload:Checksum`). Designed for embedded systems workflows, `frametap` checks frame structure, verifies checksums, aggregates overall and per-ID statistics in deterministic sorted order, and exports structured reports in JSON or CSV.
 
-The "zero-allocation core" part means the parser borrows slices directly from the line you just read instead of copying strings or allocating heap buffers for every packet—useful when chewing through large captures.
+## Features
 
----
+- **Strict Frame Validation**
+  - Enforces exact colon count (`ID:Payload:Checksum`)
+  - Rejects missing or whitespace-only fields
+  - Validates hex formatting and fixed field lengths (`ID`, 2-byte `Payload`, 1-byte `Checksum`)
+  - Verifies frame checksums and tracks all parse/validation errors
+- **Per-ID & Overall Statistics**
+  - Uses `BTreeMap` for sorted, deterministic per-ID reporting
+  - Computes `frames_matched`, `min`, `max`, `avg`, and `errors`
+  - Uses checked arithmetic to prevent sum overflow
+  - Tracks per-ID error counts for structurally valid frames while keeping malformed lines in overall error totals
+- **Structured Reporting**
+  - Human-readable console output via `stats` (with optional `--id` filter)
+  - `JSON` and `CSV` export via `analyse` to either a file or `stdout`
+- **Zero External Dependencies**
+  - Built purely with the Rust standard library (`std`)
+- **Tested**
+  - Unit tests covering config/CLI parsing, frame validation, checksums, statistics aggregation, and JSON/CSV formatting
 
-## Sample Input (`uart.log`)
+## Frame Format
 
-Imagine a simple text-framed protocol: `ID:PAYLOAD_HEX:CHECKSUM_HEX` (plus a few noisy/broken lines):
+Each non-empty line in the log file must follow:
+
+```text
+<ID>:<PAYLOAD>:<CHECKSUM>
+```
+
+Example `uart.log`:
 
 ```text
 01:0A14:1F
-02:FF00:FF
-01:0C18:2B
-BADLINE
+01:0000:01
+01:FFFF:FF
 03:00A0:A3
-01:0E:0F
-02:FF01:00
+02:FF00:FF
+BADLINE
 ```
 
----
+## Installation
 
-## Test Cases & Possible Outputs
+Clone the repo and build with Cargo:
 
-### Test Case 1: Happy path & summary stats (`stats`)
-* **Input:** Valid frames with sensor ID `01` (e.g., temperature/ADC readings) and status ID `02`.
-* **Command:** `frametap stats uart.log --id 01`
-* **Possible output:**
-
-```text
-frames_matched: 2
-min: 10 (0x0A)
-max: 12 (0x0C)
-avg: 11.0
-errors: 0
+```bash
+git clone https://github.com/Aathisivansk/frametap.git
+cd frametap
+cargo build --release
 ```
 
-### Test Case 2: Corrupted checksum & truncated packet (`errors`)
-* **Input:** `01:0E:0F` (wrong checksum) and `BADLINE` (missing structure).
-* **Command:** `frametap errors uart.log`
-* **Possible output:**
+The compiled binary will be at `target/release/frametap`.
 
-```text
-line 4: BadHeader ("BADLINE")
-line 6: BadChecksum (expected 0x1D, got 0x0F)
+## Usage
+
+### 1. Print statistics (`stats`)
+
+Analyze all frames in a log file:
+
+```bash
+cargo run -- stats uart.log
 ```
 
-* **JSON export (`--format json`):**
+Filter statistics for a specific frame ID:
+
+```bash
+cargo run -- stats uart.log --id 01
+```
+
+### 2. Export analysis (`analyse`)
+
+Write a JSON report to a file:
+
+```bash
+cargo run -- analyse uart.log output.json
+```
+
+Write a CSV report to a file:
+
+```bash
+cargo run -- analyse uart.log output.csv
+```
+
+Print directly to `stdout`:
+
+```bash
+cargo run -- analyse uart.log json
+cargo run -- analyse uart.log csv
+```
+
+## Example Output
+
+### JSON (`output.json`)
 
 ```json
 {
-  "total_lines": 7,
-  "valid_frames": 4,
-  "error_count": 3,
-  "top_fault_ids": [
-    { "id": "01", "count": 1 }
-  ],
-  "recent_errors": [
-    "BadHeader",
-    "Truncated",
-    "BadChecksum"
-  ]
+  "overall": {
+    "frames_matched": 6,
+    "min": 0,
+    "max": 65535,
+    "avg": 11809.33,
+    "errors": 15
+  },
+  "by_id": {
+    "01": {
+      "frames_matched": 5,
+      "min": 0,
+      "max": 65535,
+      "avg": 14139.20,
+      "errors": 6
+    },
+    "02": {
+      "frames_matched": 0,
+      "min": null,
+      "max": null,
+      "avg": null,
+      "errors": 1
+    },
+    "03": {
+      "frames_matched": 1,
+      "min": 160,
+      "max": 160,
+      "avg": 160.00,
+      "errors": 0
+    }
+  }
 }
 ```
 
-### Test Case 3: Threshold filtering + CSV export
-* **Input:** Mixed telemetry values across multiple IDs.
-* **Command:** `frametap stats uart.log --min-val 12 --format csv`
-* **Possible output:**
+### CSV (`output.csv`)
 
 ```csv
-id,count,min,max,avg
-01,1,12,12,12.0
+id,frames_matched,min,max,avg,errors
+OVERALL,6,0,65535,11809.33,15
+01,5,0,65535,14139.20,6
+02,0,N/A,N/A,N/A,1
+03,1,160,160,160.00,0
 ```
 
-### Test Case 4: Edge cases (unit tests)
-* **Empty / whitespace-only line** -> `ParseError::Truncated` (or skipped cleanly if your spec treats blank lines as non-frames).
-* **Odd hex digit count** (e.g., `01:ABC:10`) -> `ParseError::BadHeader` / invalid hex error.
-* **Trailing newline / `\r\n` (CRLF)** -> still parses cleanly without borrowing `\r` into the payload.
+## Project Structure
 
-### Test Case 5: Ring buffer retention (`watch` / last-N faults)
-* **Input:** A stream of 25 lines where 20 are malformed, with `RingLog<..., 16>`.
-* **Expected behavior:** Only the **last 16** fault records stay in memory; older faults drop off automatically without growing heap usage.
+```text
+src/
+├── main.rs      # Entry point, file I/O loop, and report export wiring
+├── config.rs    # CLI argument parsing and subcommand definitions
+├── parser.rs    # Frame splitting, colon-count checks, and ID filtering
+├── stats.rs     # Checksum/payload validation, BTreeMap aggregation, JSON/CSV builders
+├── error.rs     # Custom FileError, ParserError, and ErrorType implementations
+└── lib.rs       # Library module root
+```
 
----
+## Running Tests
 
-## Quick Pointers for Your 2 Design Checks
+```bash
+cargo test
+```
 
-1. **Reused buffer + `RingLog<Frame<'a>, 16>`:** Because `Frame<'a>` borrows from `buf`, overwriting `buf` on the next `read_line` invalidates earlier frames—the borrow checker will reject storing `Frame<'a>` across iterations in a single-buffer loop. Common fixes: own a copy of the line/payload inside the ring entry (e.g., an owned `FaultRecord` or `Vec<u8>`/`heapless::Vec` for the *cold* error path), or keep owned line buffers per slot if you truly want zero-reparse slices.
-2. **Closure (`F: Fn(&Frame) -> bool`) vs. `FrameFilter` trait:** Prefer a generic closure for one-off CLI combinations (`--min-val`, `--id`, `--only-errors`) where callers compose predicates inline without boilerplate. Prefer a `FrameFilter` trait when filters carry state, need a name/description for diagnostics, or must be stored/swapped dynamically (e.g., `Vec<Box<dyn FrameFilter>>` or plugin-style rules).
+## Roadmap
+
+- Migrate manual CLI argument parsing to `clap`
+- Replace manual JSON/CSV string formatting with `serde` and `serde_json`
+- Suppress diagnostic `stdout` output during `analyse` mode for cleaner piping (e.g., `| jq`)
+
+## License
+
+MIT
