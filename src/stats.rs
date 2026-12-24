@@ -27,6 +27,15 @@ impl Status {
         self.errors += 1;
     }
 
+    pub fn record(&mut self, data: u16) -> Result<(), ErrorType> {
+        self.count += 1;
+        self.sum = self.sum.checked_add(u64::from(data)).ok_or(ErrorType::SumOverflow)?;
+        self.avg = (self.sum as f64) / (self.count as f64);
+        self.min = Some(self.min.map_or(data, |m| m.min(data)));
+        self.max = Some(self.max.map_or(data, |m| m.max(data)));
+        Ok(())
+    }
+
     pub fn display(&self) {
         println!("REPORT:");
         println!("frames_matched: {}", self.count);
@@ -45,65 +54,26 @@ impl Status {
         println!("errors: {}", self.errors);
     }
 
-    pub fn analyse(
-        &mut self,
+    pub fn validate_and_parse_payload(
         line: &str,
         id: &str,
         payload: &str,
         checksum: &str,
-    ) -> Result<&mut Status, ParserError> {
+    ) -> Result<u16, ParserError> {
+        // 1. Check lengths
+        verify_hex_length(id, payload, checksum).map_err(|error_type| ParserError {
+            invalid_line: String::from(line),
+            error_type,
+        })?;
 
-        match verify_hex_length(id, payload, checksum) {
-            Ok(_) => {}
-            Err(err) => {
-                self.update_error();
-                return Err(ParserError {
-                    invalid_line: String::from(line),
-                    error_type: err,
-                });
-            }
-        }
+        // 2. Check checksum
+        verify_checksum(id, payload, checksum)?;
 
-        match verify_checksum(id, payload, checksum) {
-            Ok(_) => {}
-            Err(err) => {
-                self.update_error();
-                return Err(ParserError {
-                    invalid_line: String::from(line),
-                    error_type: err.error_type,
-                });
-            }
-        }
-
-        let data = match u16::from_str_radix(payload.trim(), 16) {
-            Ok(data) => data,
-            Err(e) => {
-                self.update_error();
-                return Err(ParserError {
-                    invalid_line: String::from(line),
-                    error_type: ErrorType::InvalidHex(e),
-                });
-            }
-        };
-
-        self.count += 1;
-        self.sum = self
-            .sum
-            .checked_add(u64::from(data))
-            .ok_or_else(|| {
-                self.update_error();
-                ParserError {
-                    invalid_line: String::from(line),
-                    error_type: ErrorType::SumOverflow,
-                }
-            })?;
-
-        self.avg = (self.sum as f64) / (self.count as f64);
-
-        self.min = Some(self.min.map_or(data, |m| m.min(data)));
-        self.max = Some(self.max.map_or(data, |m| m.max(data)));
-
-        Ok(self)
+        // 3. Parse payload hex into u16
+        u16::from_str_radix(payload.trim(), 16).map_err(|e| ParserError {
+            invalid_line: String::from(line),
+            error_type: ErrorType::InvalidHex(e),
+        })
     }
 
     pub fn display_csv(&self) {
