@@ -15,21 +15,32 @@ impl<'a> Frame<'a> {
 }
 
 pub fn parser<'a>(line: &'a str, config: &Config) -> Result<Option<Frame<'a>>, ParserError> {
-    let colon_count = line.matches(':').count();
-    if colon_count != 2 {
+    let (id, rest) = line.split_once(':').ok_or_else(|| ParserError {
+        invalid_line: String::from(line),
+        error_type: ErrorType::UnmatchColanCount {
+            expected: 2,
+            actual: 0,
+        },
+    })?;
+
+    let (payload, checksum) = rest.split_once(':').ok_or_else(|| ParserError {
+        invalid_line: String::from(line),
+        error_type: ErrorType::UnmatchColanCount {
+            expected: 2,
+            actual: 1,
+        },
+    })?;
+
+    if checksum.contains(':') {
+        let actual = 2 + checksum.matches(':').count();
         return Err(ParserError {
             invalid_line: String::from(line),
             error_type: ErrorType::UnmatchColanCount {
                 expected: 2,
-                actual: colon_count,
+                actual,
             },
         });
     }
-
-    let mut parts = line.splitn(3, ':');
-    let id = parts.next().unwrap_or("");
-    let payload = parts.next().unwrap_or("");
-    let checksum = parts.next().unwrap_or("");
 
     let mut missing = Vec::new();
     if id.trim().is_empty() {
@@ -51,7 +62,7 @@ pub fn parser<'a>(line: &'a str, config: &Config) -> Result<Option<Frame<'a>>, P
 
     match &config.command {
         Command::Stats { id: Some(target_id) } => {
-            if id.trim().eq_ignore_ascii_case(target_id.trim())  {
+            if id.trim().eq_ignore_ascii_case(target_id.trim()) {
                 Ok(Some(Frame::new(id, payload, checksum)))
             } else {
                 Ok(None)
@@ -62,7 +73,6 @@ pub fn parser<'a>(line: &'a str, config: &Config) -> Result<Option<Frame<'a>>, P
         }
     }
 }
-
 #[cfg(test)]
 mod test {
     use super::*;

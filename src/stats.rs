@@ -5,12 +5,11 @@ use crate::error::ErrorType;
 use std::collections::BTreeMap;
 
 pub struct Status {
-    count: u16,
+    count: u64,
     min: Option<u16>,
     max: Option<u16>,
     sum: u64,
-    avg: f64,
-    errors: u16,
+    errors: u64,
 }
 
 impl Status {
@@ -20,7 +19,6 @@ impl Status {
             min: None,
             max: None,
             sum: 0,
-            avg: 0.0,
             errors: 0,
         }
     }
@@ -32,7 +30,6 @@ impl Status {
     pub fn record(&mut self, data: u16) -> Result<(), ErrorType> {
         self.count += 1;
         self.sum = self.sum.checked_add(u64::from(data)).ok_or(ErrorType::SumOverflow)?;
-        self.avg = (self.sum as f64) / (self.count as f64);
         self.min = Some(self.min.map_or(data, |m| m.min(data)));
         self.max = Some(self.max.map_or(data, |m| m.max(data)));
         Ok(())
@@ -40,34 +37,55 @@ impl Status {
 
     pub fn validate_and_parse_payload(
         line: &str,
-        id: &str,
-        payload: &str,
-        checksum: &str,
-    ) -> Result<u16, ParserError> {
+        id_hex: &str,
+        payload_hex: &str,
+        checksum_hex: &str,
+    ) -> Result<(u8, u16), ParserError> {
+        let id_str = id_hex.trim();
+        let payload_str = payload_hex.trim();
+        let checksum_str = checksum_hex.trim();
+
         // 1. Check lengths
-        verify_hex_length(id, payload, checksum).map_err(|error_type| ParserError {
+        verify_hex_length(id_str, payload_str, checksum_str).map_err(|error_type| ParserError {
             invalid_line: String::from(line),
             error_type,
         })?;
 
-        // 2. Check checksum
-        verify_checksum(id, payload, checksum)?;
-
-        // 3. Parse payload hex into u16
-        u16::from_str_radix(payload.trim(), 16).map_err(|e| ParserError {
+        // 2. Parse ONCE
+        let id = u8::from_str_radix(id_str, 16).map_err(|e| ParserError {
             invalid_line: String::from(line),
             error_type: ErrorType::InvalidHex(e),
-        })
+        })?;
+        let payload = u16::from_str_radix(payload_str, 16).map_err(|e| ParserError {
+            invalid_line: String::from(line),
+            error_type: ErrorType::InvalidHex(e),
+        })?;
+        let actual = u8::from_str_radix(checksum_str, 16).map_err(|e| ParserError {
+            invalid_line: String::from(line),
+            error_type: ErrorType::InvalidHex(e),
+        })?;
+
+        // 3. Verify checksum using the already-parsed numbers (zero re-parsing)
+        let [hi, lo] = payload.to_be_bytes();
+        let expected = id.wrapping_add(hi).wrapping_add(lo);
+        if actual != expected {
+            return Err(ParserError {
+                invalid_line: String::from(line),
+                error_type: ErrorType::BadChecksum { expected, got: actual },
+            });
+        }
+
+        Ok((id, payload))
     }
 
     pub fn display(&self) {
-        println!("REPORT:");
+        println!("\nREPORT:");
         println!("frames_matched: {}", self.count);
         match (self.min, self.max) {
             (Some(min), Some(max)) => {
                 println!("min: {min}");
                 println!("max: {max}");
-                println!("avg: {}", self.avg);
+                println!("avg: {}", self.sum as f64/self.count as f64);
             }
             _ => {
                 println!("min: N/A");
@@ -78,65 +96,41 @@ impl Status {
         println!("errors: {}", self.errors);
     }
 
-    pub fn to_json_object(&self) -> String {
-        let min = self.min.map_or("null".to_string(), |v| v.to_string());
-        let max = self.max.map_or("null".to_string(), |v| v.to_string());
+    
+    pub fn write_json<W: Write>(&self, out: &mut W, indent: &str) -> io::Result<()> {
+        let min = self.min.map_or_else(|| "null".to_string(), |v| v.to_string());
+        let max = self.max.map_or_else(|| "null".to_string(), |v| v.to_string());
         let avg = if self.count > 0 {
-            format!("{:.2}", self.avg)
+            format!("{:.2}", self.sum as f64 / self.count as f64)
         } else {
             "null".to_string()
         };
 
-        format!(
-            "{{\n    \"frames_matched\": {},\n    \"min\": {},\n    \"max\": {},\n    \"avg\": {},\n    \"errors\": {}\n  }}",
-            self.count, min, max, avg, self.errors
-        )
+        writeln!(out, "{{")?;
+        writeln!(out, "{indent}  \"frames_matched\": {},", self.count)?;
+        writeln!(out, "{indent}  \"min\": {min},")?;
+        writeln!(out, "{indent}  \"max\": {max},")?;
+        writeln!(out, "{indent}  \"avg\": {avg},")?;
+        writeln!(out, "{indent}  \"errors\": {}", self.errors)?;
+        write!(out, "{indent}}}")
     }
 
-    pub fn to_csv_row(&self, label: &str) -> String {
-        let min = self.min.map_or("N/A".to_string(), |v| v.to_string());
-        let max = self.max.map_or("N/A".to_string(), |v| v.to_string());
+    pub fn write_csv_row<W: Write>(&self, out: &mut W, label: &str) -> io::Result<()> {
+        let min = self.min.map_or_else(|| "N/A".to_string(), |v| v.to_string());
+        let max = self.max.map_or_else(|| "N/A".to_string(), |v| v.to_string());
         let avg = if self.count > 0 {
-            format!("{:.2}", self.avg)
+            format!("{:.2}", self.sum as f64 / self.count as f64)
         } else {
             "N/A".to_string()
         };
 
-        format!("{},{},{},{},{},{}", label, self.count, min, max, avg, self.errors)
+        writeln!(
+            out,
+            "{label},{},{min},{max},{avg},{}",
+            self.count, self.errors
+        )
     }
 
-}
-
-pub fn calc_checksum(id_hex: &str, payload_hex: &str) -> Result<u8, ErrorType> {
-    let id = u8::from_str_radix(id_hex.trim(), 16).map_err(ErrorType::InvalidHex)?;
-    let payload = u16::from_str_radix(payload_hex.trim(), 16).map_err(ErrorType::InvalidHex)?;
-    let [hi, lo] = payload.to_be_bytes();
-    Ok(id.wrapping_add(hi).wrapping_add(lo))
-}
-
-pub fn verify_checksum(id_hex: &str, payload_hex: &str, checksum_hex: &str) -> Result<u8, ParserError> {
-    let expected = calc_checksum(id_hex, payload_hex).map_err(|error_type| ParserError {
-        invalid_line: format!("{}:{}:{}", id_hex, payload_hex, checksum_hex),
-        error_type,
-    })?;
-
-    let actual = u8::from_str_radix(checksum_hex.trim(), 16).map_err(|e| ParserError {
-        invalid_line: format!("{}:{}:{}", id_hex, payload_hex, checksum_hex),
-        error_type: ErrorType::InvalidHex(e),
-    })?;
-
-
-    if actual == expected {
-        Ok(actual)
-    } else {
-        Err(ParserError {
-            invalid_line: format!("{}:{}:{}", id_hex, payload_hex, checksum_hex),
-            error_type: ErrorType::BadChecksum {
-                expected,
-                got: actual,
-            },
-        })
-    }
 }
 
 fn verify_hex_length(id_hex: &str, payload_hex: &str, checksum_hex: &str) -> Result<(), ErrorType> {
@@ -152,65 +146,55 @@ fn verify_hex_length(id_hex: &str, payload_hex: &str, checksum_hex: &str) -> Res
     Ok(())
 }
 
-pub fn build_json_report(overall: &Status, per_id: &BTreeMap<String, Status>) -> String {
-    let mut by_id_entries = Vec::new();
-    for (id, status) in per_id {
-        by_id_entries.push(format!("    \"{}\": {}", id, status.to_json_object().replace("\n  ", "\n    ")));
-    }
+use std::io::{self, Write};
 
-    let by_id_body = if by_id_entries.is_empty() {
-        String::from("  {}")
+pub fn write_json_report<W: Write>(
+    out: &mut W,
+    overall: &Status,
+    per_id: &BTreeMap<u8, Status>,
+) -> io::Result<()> {
+    writeln!(out, "{{")?;
+    write!(out, "  \"overall\": ")?;
+    overall.write_json(out, "  ")?;
+    writeln!(out, ",")?;
+
+    if per_id.is_empty() {
+        writeln!(out, "  \"by_id\": {{}}")?;
     } else {
-        format!("{{\n{}\n  }}", by_id_entries.join(",\n"))
-    };
-
-    format!(
-        "{{\n  \"overall\": {},\n  \"by_id\": {}\n}}\n",
-        overall.to_json_object(),
-        by_id_body.trim_start()
-    )
-}
-
-pub fn build_csv_report(overall: &Status, per_id: &BTreeMap<String, Status>) -> String {
-    let mut lines = vec![String::from("id,frames_matched,min,max,avg,errors")];
-    lines.push(overall.to_csv_row("OVERALL"));
-    for (id, status) in per_id {
-        lines.push(status.to_csv_row(id));
+        writeln!(out, "  \"by_id\": {{")?;
+        let mut iter = per_id.iter().peekable();
+        while let Some((id, status)) = iter.next() {
+            write!(out, "    \"{:02X}\": ", id)?;
+            status.write_json(out, "    ")?;
+            if iter.peek().is_some() {
+                writeln!(out, ",")?;
+            } else {
+                writeln!(out)?;
+            }
+        }
+        writeln!(out, "  }}")?;
     }
-    lines.join("\n") + "\n"
+    writeln!(out, "}}")
 }
 
+pub fn write_csv_report<W: Write>(
+    out: &mut W,
+    overall: &Status,
+    per_id: &BTreeMap<u8, Status>,
+) -> io::Result<()> {
+    writeln!(out, "id,frames_matched,min,max,avg,errors")?;
+    overall.write_csv_row(out, "OVERALL")?;
+    for (id, status) in per_id {
+        let label = format!("{:02X}", id);
+        status.write_csv_row(out, &label)?;
+    }
+    Ok(())
+}
 
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_calc_checksum() {
-        let id = "1A";
-        let payload = "1234";
-        let checksum = calc_checksum(id, payload).unwrap();
-        assert_eq!(checksum, 0x1A + 0x12 + 0x34);
-    }
-
-    #[test]
-    fn test_verify_checksum() {
-        let id = "1A";
-        let payload = "1234";
-        let checksum = calc_checksum(id, payload).unwrap();
-        let result =    verify_checksum(id, payload, &format!("{:02X}", checksum));
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_verify_checksum_failure() {
-        let id = "1A";
-        let payload = "1234";
-        let wrong_checksum = "FF";
-        let result = verify_checksum(id, payload, wrong_checksum);
-        assert!(result.is_err());
-    }
 
     #[test]
     fn test_verify_hex_length() {
@@ -228,14 +212,12 @@ mod tests {
         assert_eq!(status.min, Some(10));
         assert_eq!(status.max, Some(10));
         assert_eq!(status.sum, 10);
-        assert_eq!(status.avg, 10.0);
 
         assert!(status.record(20).is_ok());
         assert_eq!(status.count, 2);
         assert_eq!(status.min, Some(10));
         assert_eq!(status.max, Some(20));
         assert_eq!(status.sum, 30);
-        assert_eq!(status.avg, 15.0);
     }
 
     #[test]
@@ -252,64 +234,6 @@ mod tests {
         status.record(20).unwrap();
         status.update_error();
         status.display();
-    }
-
-    #[test]
-    fn test_to_json_object() {
-        let mut status = Status::new();
-        status.record(10).unwrap();
-        status.record(20).unwrap();
-        status.update_error();
-        let json = status.to_json_object();
-        assert!(json.contains("\"frames_matched\": 2"));
-        assert!(json.contains("\"min\": 10"));
-        assert!(json.contains("\"max\": 20"));
-        assert!(json.contains("\"avg\": 15.0"));
-        assert!(json.contains("\"errors\": 1"));
-    }
-
-    #[test]
-    fn test_to_csv_row() {
-        let mut status = Status::new();
-        status.record(10).unwrap();
-        status.record(20).unwrap();
-        status.update_error();
-        let csv_row = status.to_csv_row("TEST");
-        assert_eq!(csv_row, "TEST,2,10,20,15.00,1");
-    }
-
-    #[test]
-    fn test_build_json_report() {
-        let mut overall = Status::new();
-        overall.record(10).unwrap();
-        overall.record(20).unwrap();
-        overall.update_error();
-
-        let mut per_id = std::collections::BTreeMap::new();
-        let mut status1 = Status::new();
-        status1.record(30).unwrap();
-        per_id.insert("ID1".to_string(), status1);
-
-        let json_report = build_json_report(&overall, &per_id);
-        assert!(json_report.contains("\"overall\":"));
-        assert!(json_report.contains("\"by_id\":"));
-    }
-
-    #[test]
-    fn test_build_csv_report() {
-        let mut overall = Status::new();
-        overall.record(10).unwrap();
-        overall.record(20).unwrap();
-        overall.update_error();
-
-        let mut per_id = std::collections::BTreeMap::new();
-        let mut status1 = Status::new();
-        status1.record(30).unwrap();
-        per_id.insert("ID1".to_string(), status1);
-
-        let csv_report = build_csv_report(&overall, &per_id);
-        assert!(csv_report.contains("OVERALL"));
-        assert!(csv_report.contains("ID1"));
     }
 
     #[test]

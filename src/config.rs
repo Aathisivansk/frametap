@@ -47,18 +47,18 @@ impl Config {
                 Command::Stats { id }
             }
             "analyse" => {
-                let output_location = args.next().ok_or("Enter output filename")?;
-                let out_format: Vec<&str> = output_location.split(".").collect();
-                if out_format.len() != 2 {
-                    return Err("Output filename must have an extension (e.g., 'output.json' or 'output.csv')".to_string());
+                    let output_location = args.next().ok_or("Enter output filename")?;
+                    let (_, ext) = output_location
+                        .rsplit_once('.')
+                        .ok_or_else(|| "Output filename must have an extension (e.g., 'output.json' or 'output.csv')".to_string())?;
+
+                    let format = match ext.to_ascii_lowercase().as_str() {
+                        "json" => OutputFormat::JSON,
+                        "csv" => OutputFormat::CSV,
+                        _ => return Err("Unexpected output format!".to_string()),
+                    };
+                    Command::Analyze { format, path: Some(output_location) }
                 }
-                let format = match out_format.get(1).unwrap() {
-                    &"json" => OutputFormat::JSON,
-                    &"csv" => OutputFormat::CSV,
-                    _ => return Err("Unexpected output format!".to_string()),
-                };
-                Command::Analyze { format, path: Some(output_location) }
-            }
             other => return Err(format!("Unknown subcommand: '{}'", other)),
         };
 

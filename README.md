@@ -157,6 +157,18 @@ src/
 cargo test
 ```
 
+## Benchmark
+
+Measured on a 10M-line synthetic log (`9,980,000` valid frames, `20,000` errors) using the release build (`cargo build --release`) on WSL2:
+
+- **Time:** ~2.2s (`stderr` redirected to `/dev/null`; ~3.0s with errors printed to terminal)
+- **Peak RAM:** ~2.1 MB (`2176 KB` max RSS)
+- **Throughput:** ~4.5M lines/sec
+
+```bash
+/usr/bin/time -f "Time: %es | Peak RAM: %M KB" ./target/release/frametap stats test.log >/dev/null
+```
+
 ## Roadmap
 
 - Migrate manual CLI argument parsing to `clap`
