@@ -18,9 +18,10 @@ use std::collections::BTreeMap;
 fn input_handler(config: &Config) -> Result<(), FileError> {
     let file = fs::File::open(&config.file_path)?;
     let reader = BufReader::new(file);
+    println!("");
 
     match &config.command {
-        Command::Stats { .. } => println!("Analyzing file for stats..."),
+        Command::Stats { .. } => println!("Analyzing file for stats...\n"),
         Command::Analyze { format: OutputFormat::CSV, .. } => println!("Analyzing file for CSV output..."),
         Command::Analyze { format: OutputFormat::JSON, .. } => println!("Analyzing file for JSON output..."),
     }
@@ -31,7 +32,6 @@ fn input_handler(config: &Config) -> Result<(), FileError> {
     for line in reader.lines() {
 
         let line = line?;
-        println!("");
 
         if line.trim().is_empty() { continue; }
 
