@@ -3,7 +3,7 @@ use std::env;
 #[derive(Debug)]
 pub enum Command {
     Stats { id: Option<String> },
-    Analyze { format: OutputFormat },
+    Analyze { format: OutputFormat, path: Option<String> },
 }
 
 #[derive(Debug)]
@@ -40,13 +40,17 @@ impl Config {
                 Command::Stats { id }
             }
             "analyse" => {
-                let inp_format = args.next().ok_or("Enter output format (json/csv)")?;
-                let format = match inp_format.as_str() {
-                    "json" => OutputFormat::JSON,
-                    "csv" => OutputFormat::CSV,
+                let output_location = args.next().ok_or("Enter output filename")?;
+                let out_format: Vec<&str> = output_location.split(".").collect();
+                if out_format.len() != 2 {
+                    return Err("Output filename must have an extension (e.g., 'output.json' or 'output.csv')".to_string());
+                }
+                let format = match out_format.get(1).unwrap() {
+                    &"json" => OutputFormat::JSON,
+                    &"csv" => OutputFormat::CSV,
                     _ => return Err("Unexpected output format!".to_string()),
                 };
-                Command::Analyze { format }
+                Command::Analyze { format, path: Some(output_location) }
             }
             other => return Err(format!("Unknown subcommand: '{}'", other)),
         };

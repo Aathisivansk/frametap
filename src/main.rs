@@ -19,7 +19,14 @@ fn input_handler(config: &Config) -> Result<(), FileError> {
 
     let mut stats = stats::Status::new();
 
+    match &config.command {
+        Command::Stats { .. } => println!("Analyzing file for stats..."),
+        Command::Analyze { format: OutputFormat::CSV, .. } => println!("Analyzing file for CSV output..."),
+        Command::Analyze { format: OutputFormat::JSON, .. } => println!("Analyzing file for JSON output..."),
+    }
+
     for line in reader.lines() {
+
         let line = line?;
         println!("{}", line);
 
@@ -29,7 +36,7 @@ fn input_handler(config: &Config) -> Result<(), FileError> {
             Ok(Some(frame)) => {
                 println!("ID: {} | Payload: {} | Checksum: {}", frame.id, frame.payload, frame.checksum);
                 let res = stats::Status::analyse(&mut stats, &line, frame.id, frame.payload, frame.checksum);
-
+                
                 match res {
                     Ok(_) => continue,
                     Err(e) => eprintln!("{e}")
@@ -45,8 +52,8 @@ fn input_handler(config: &Config) -> Result<(), FileError> {
 
     match &config.command {
         Command::Stats { .. } => stats.display(),
-        Command::Analyze { format: OutputFormat::CSV } => stats.display_csv(),
-        Command::Analyze { format: OutputFormat::JSON } => stats.display_json(),
+        Command::Analyze { format: OutputFormat::CSV, .. } => stats.display_csv(),
+        Command::Analyze { format: OutputFormat::JSON, .. } => stats.display_json(),
     }
     Ok(())
 }
